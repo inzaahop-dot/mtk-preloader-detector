@@ -109,7 +109,7 @@ class MainActivity : Activity() {
                 it.vendorId == targetVid && it.productId == targetPid
             }
         } catch (e: Exception) {
-            appendLog("Ошибка чтения USB-списка: \${e.javaClass.simpleName}: \${e.message}")
+            appendLog("Ошибка чтения USB-списка: ${e.javaClass.simpleName}: ${e.message}")
             return
         }
 
@@ -118,7 +118,7 @@ class MainActivity : Activity() {
                 val duration = (lastSeenAt - connectedAt).coerceAtLeast(0L)
                 totalConnectedMs += duration
                 if (duration > longestConnectionMs) longestConnectionMs = duration
-                appendLog("PRELOADER исчез. Последнее наблюдение: \${formatMs(duration)}.")
+                appendLog("PRELOADER исчез. Последнее наблюдение: ${formatMs(duration)}.")
                 activeKey = null
                 connectedAt = 0L
                 lastSeenAt = 0L
@@ -127,7 +127,7 @@ class MainActivity : Activity() {
             return
         }
 
-        val key = "\${device.deviceName}:\${device.vendorId}:\${device.productId}"
+        val key = "${device.deviceName}:${device.vendorId}:${device.productId}"
         if (activeKey == null || activeKey != key) {
             if (activeKey != null) finishActiveConnection("USB path изменился.")
             activeKey = key
@@ -135,7 +135,7 @@ class MainActivity : Activity() {
             lastSeenAt = now
             totalConnections++
             appendLog("PRELOADER ОБНАРУЖЕН (#$totalConnections).")
-            appendLog("Path=\${device.deviceName}, VID=%04X PID=%04X".format(device.vendorId, device.productId))
+            appendLog("Path=${device.deviceName}, VID=%04X PID=%04X".format(device.vendorId, device.productId))
         } else {
             lastSeenAt = now
         }
@@ -146,14 +146,14 @@ class MainActivity : Activity() {
         val duration = (lastSeenAt - connectedAt).coerceAtLeast(0L)
         totalConnectedMs += duration
         if (duration > longestConnectionMs) longestConnectionMs = duration
-        appendLog("$reason Последний path=$key; длительность наблюдения=\${formatMs(duration)}.")
+        appendLog("$reason Последний path=$key; длительность наблюдения=${formatMs(duration)}.")
         activeKey = null
         connectedAt = 0L
         lastSeenAt = 0L
     }
 
     private fun appendSummary() {
-        appendLog("Сводка: подключений=$totalConnections, суммарно=\${formatMs(totalConnectedMs)}, максимум=\${formatMs(longestConnectionMs)}.")
+        appendLog("Сводка: подключений=$totalConnections, суммарно=${formatMs(totalConnectedMs)}, максимум=${formatMs(longestConnectionMs)}.")
     }
 
     private fun formatMs(ms: Long): String = String.format(Locale.US, "%.2f с", ms / 1000.0)
