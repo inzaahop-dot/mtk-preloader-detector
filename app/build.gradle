@@ -20,3 +20,5 @@ android {
         jvmTarget = '17'
     }
 }
+
+// v1.4 build configuration
