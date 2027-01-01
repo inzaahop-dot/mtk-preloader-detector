@@ -136,28 +136,27 @@ class MainActivity : Activity() {
                 log("Возможно, Preloader отключился до открытия.")
                 return
             }
-            connection.use {
-                log("openDevice(): УСПЕШНО.")
-                log("USB interfaces: ${device.interfaceCount}")
-                for (i in 0 until device.interfaceCount) {
-                    val intf = device.getInterface(i)
-                    log("Интерфейс $i: class=${intf.interfaceClass}, subclass=${intf.interfaceSubclass}, protocol=${intf.interfaceProtocol}")
-                    log("  endpoints: ${intf.endpointCount}")
-                    for (e in 0 until intf.endpointCount) {
-                        val ep = intf.getEndpoint(e)
-                        val direction = if (ep.direction == 0x80) "IN" else "OUT"
-                        val type = when (ep.type) {
-                            0 -> "control"
-                            1 -> "isochronous"
-                            2 -> "bulk"
-                            3 -> "interrupt"
-                            else -> "unknown"
-                        }
-                        log("  EP ${ep.endpointNumber}: $direction, $type, maxPacket=${ep.maxPacketSize}")
+            log("openDevice(): УСПЕШНО.")
+            log("USB interfaces: ${device.interfaceCount}")
+            for (i in 0 until device.interfaceCount) {
+                val intf = device.getInterface(i)
+                log("Интерфейс $i: class=${intf.interfaceClass}, subclass=${intf.interfaceSubclass}, protocol=${intf.interfaceProtocol}")
+                log("  endpoints: ${intf.endpointCount}")
+                for (e in 0 until intf.endpointCount) {
+                    val ep = intf.getEndpoint(e)
+                    val direction = if (ep.direction == 0x80) "IN" else "OUT"
+                    val type = when (ep.type) {
+                        0 -> "control"
+                        1 -> "isochronous"
+                        2 -> "bulk"
+                        3 -> "interrupt"
+                        else -> "unknown"
                     }
+                    log("  EP ${ep.endpointNumber}: $direction, $type, maxPacket=${ep.maxPacketSize}")
                 }
-                log("Готово: только чтение USB-дескрипторов. Команды устройству НЕ отправлялись.")
             }
+            log("Готово: только чтение USB-дескрипторов. Команды устройству НЕ отправлялись.")
+            connection.close()
             log("USB-соединение закрыто.")
         } catch (e: Exception) {
             log("Ошибка при чтении дескрипторов: ${e.javaClass.simpleName}: ${e.message}")
