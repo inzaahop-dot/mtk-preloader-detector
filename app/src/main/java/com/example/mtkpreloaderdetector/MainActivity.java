@@ -36,27 +36,35 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Set<String> requested = new HashSet<>();
     private boolean receiverRegistered = false;
+    private boolean scanActive = false;
 
     private final Runnable scanner = new Runnable() {
         @Override public void run() {
-            scanUsb();
-            handler.postDelayed(this, 150);
+            if (!scanActive || isFinishing() || isDestroyed()) return;
+            try {
+                scanUsb();
+            } catch (RuntimeException e) {
+                log("Ошибка сканирования: " + e.getClass().getSimpleName()
+                        + ": " + String.valueOf(e.getMessage()));
+            }
+            handler.postDelayed(this, 350);
         }
     };
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (ACTION_USB_PERMISSION.equals(intent.getAction())) {
-                UsbDevice device = getUsbDevice(intent);
-                boolean granted = intent.getBooleanExtra(
-                        UsbManager.EXTRA_PERMISSION_GRANTED, false);
-                if (device != null) {
-                    log("Разрешение " + (granted ? "ПОЛУЧЕНО" : "НЕ ПОЛУЧЕНО")
-                            + " для " + describe(device));
-                    status.setText(granted
-                            ? "USB-разрешение получено. Ничего не отправляется устройству."
-                            : "USB-разрешение не получено или устройство исчезло.");
-                }
+            if (!ACTION_USB_PERMISSION.equals(intent.getAction())) return;
+            UsbDevice device = getUsbDevice(intent);
+            boolean granted = intent.getBooleanExtra(
+                    UsbManager.EXTRA_PERMISSION_GRANTED, false);
+            if (device != null) {
+                log("Ответ на запрос USB: " + (granted ? "РАЗРЕШЕНО" : "ОТКАЗ/УСТРОЙСТВО УШЛО")
+                        + " — " + describe(device));
+                status.setText(granted
+                        ? "USB-доступ получен. Никаких команд устройству не отправляется."
+                        : "USB-доступ не получен или устройство отключилось.");
+            } else {
+                log("Получен ответ USB-разрешения, но устройство уже недоступно.");
             }
         }
     };
@@ -74,8 +82,8 @@ public class MainActivity extends Activity {
         usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
         buildUi();
         registerPermissionReceiver();
-        status.setText("Ожидание USB-устройства. Подключите телефон через OTG.");
-        log("Сканирование USB начато. Ищем VID 0E8D / PID 2000.");
+        status.setText("Ожидание USB. Подключите TECNO через OTG.");
+        log("Версия 1.1 запущена. Ищем VID 0E8D / PID 2000.");
     }
 
     private void buildUi() {
@@ -84,7 +92,7 @@ public class MainActivity extends Activity {
         root.setPadding(28, 28, 28, 28);
 
         TextView title = new TextView(this);
-        title.setText("MTK Preloader Detector");
+        title.setText("MTK Preloader Detector 1.1");
         title.setTextSize(22);
         title.setGravity(Gravity.CENTER);
         root.addView(title);
@@ -95,8 +103,8 @@ public class MainActivity extends Activity {
         root.addView(status);
 
         TextView note = new TextView(this);
-        note.setText("Только обнаружение USB и запрос системного разрешения. "
-                + "Приложение не читает и не записывает разделы телефона.");
+        note.setText("Только обнаружение USB и системный запрос разрешения. "
+                + "Нет чтения/записи памяти, прошивки или форматирования.");
         note.setTextSize(14);
         root.addView(note);
 
@@ -107,7 +115,6 @@ public class MainActivity extends Activity {
         scroll.addView(logView);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
         setContentView(root);
     }
 
@@ -123,19 +130,22 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        scanActive = true;
         handler.removeCallbacks(scanner);
         handler.post(scanner);
     }
 
     @Override protected void onPause() {
+        scanActive = false;
         handler.removeCallbacks(scanner);
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        scanActive = false;
         handler.removeCallbacks(scanner);
         if (receiverRegistered) {
-            unregisterReceiver(receiver);
+            try { unregisterReceiver(receiver); } catch (IllegalArgumentException ignored) {}
             receiverRegistered = false;
         }
         super.onDestroy();
@@ -156,36 +166,37 @@ public class MainActivity extends Activity {
                 if (!requested.contains(key)) {
                     requested.add(key);
                     log("НАЙДЕН MTK PRELOADER: " + describe(device));
-                    status.setText("Найден MediaTek Preloader! Запрашиваю разрешение…");
+                    status.setText("Найден MediaTek Preloader. Запрашиваю разрешение…");
                     requestUsbPermission(device);
                 }
             }
         }
 
-        if (!foundMtk && devices.isEmpty()) {
-            status.setText("Ожидание TECNO в Preloader… USB-устройств не видно.");
+        if (!foundMtk) {
             requested.clear();
-        } else if (!foundMtk) {
-            status.setText("USB есть, но VID 0E8D / PID 2000 пока не обнаружен.");
-            requested.clear();
+            status.setText(devices.isEmpty()
+                    ? "Ожидание TECNO в Preloader… USB-устройств не видно."
+                    : "USB-устройства есть, но VID 0E8D / PID 2000 не обнаружен.");
         }
     }
 
     private void requestUsbPermission(UsbDevice device) {
         Intent intent = new Intent(ACTION_USB_PERMISSION);
+        // Explicit package is required for mutable PendingIntents on modern Android.
+        intent.setPackage(getPackageName());
+
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= 31) {
-            flags |= PendingIntent.FLAG_MUTABLE;
-        }
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(
-                this, 1001, intent, flags);
+        if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+
         try {
+            PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                    this, 1001, intent, flags);
             usbManager.requestPermission(device, pendingIntent);
             log("Системный запрос USB-разрешения отправлен.");
         } catch (Exception e) {
-            log("Ошибка запроса разрешения: " + e.getClass().getSimpleName()
-                    + ": " + e.getMessage());
-            status.setText("Не удалось запросить USB-разрешение.");
+            log("Не удалось запросить разрешение: " + e.getClass().getSimpleName()
+                    + ": " + String.valueOf(e.getMessage()));
+            status.setText("Не удалось запросить USB-разрешение. Подробности в журнале.");
         }
     }
 
@@ -196,6 +207,7 @@ public class MainActivity extends Activity {
     }
 
     private void log(String message) {
+        if (logView == null) return;
         String time = new SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
                 .format(new Date());
         logView.append("[" + time + "] " + message + "\n");
