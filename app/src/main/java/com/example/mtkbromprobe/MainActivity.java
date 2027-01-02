@@ -171,6 +171,18 @@ public class MainActivity extends Activity {
                 note("NEW MTK DEVICE: " + found.getDeviceName());
                 note(String.format(Locale.US, "VID=%04X PID=%04X interfaces=%d",
                         found.getVendorId(), found.getProductId(), found.getInterfaceCount()));
+                note(String.format(Locale.US,
+                        "DEVICE descriptor: USB=%s device=%s class=%d subclass=%d protocol=%d",
+                        found.getVersion(), found.getDeviceId() >= 0 ? "id-" + found.getDeviceId() : "unknown",
+                        found.getDeviceClass(), found.getDeviceSubclass(), found.getDeviceProtocol()));
+                try {
+                    String manufacturer = found.getManufacturerName();
+                    String product = found.getProductName();
+                    note("USB strings: manufacturer=" + (manufacturer == null ? "(not provided)" : manufacturer)
+                            + " product=" + (product == null ? "(not provided)" : product));
+                } catch (SecurityException e) {
+                    note("USB strings unavailable: permission/OS restriction");
+                }
                 updateStats();
             }
 
@@ -234,10 +246,11 @@ public class MainActivity extends Activity {
                     intf.getInterfaceProtocol(), intf.getEndpointCount()));
             for (int j = 0; j < intf.getEndpointCount(); j++) {
                 UsbEndpoint ep = intf.getEndpoint(j);
-                note(String.format(Locale.US, "  EP number=%d dir=%s type=%d maxPacket=%d",
-                        ep.getEndpointNumber(),
+                note(String.format(Locale.US,
+                        "  EP address=0x%02X number=%d dir=%s type=%d attributes=0x%02X maxPacket=%d",
+                        ep.getAddress(), ep.getEndpointNumber(),
                         ep.getDirection() == UsbConstants.USB_DIR_IN ? "IN" : "OUT",
-                        ep.getType(), ep.getMaxPacketSize()));
+                        ep.getType(), ep.getAttributes(), ep.getMaxPacketSize()));
             }
             if (intf.getId() == 1) target = intf;
         }
