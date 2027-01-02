@@ -7,7 +7,6 @@ import android.hardware.usb.*;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.View;
 import android.widget.*;
 import java.util.*;
 
@@ -18,12 +17,24 @@ public class MainActivity extends Activity {
     private static final long POLL_MS = 100L;
 
     private UsbManager manager;
-    private TextView logView, statusView;
+    private TextView logView, statusView, statsView;
     private Button watchButton, scanButton, shareButton;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean watching = false;
     private String currentKey = "";
     private String permissionRequestedKey = "";
+    private long sessionStartedAt = 0L;
+    private int detectedSessions = 0;
+    private int openedConnections = 0;
+    private int successfulClaims = 0;
+    private int successfulReleases = 0;
+    private int openFailures = 0;
+    private int claimFailures = 0;
+    private int permissionDenials = 0;
+    private long totalLifetimeMs = 0L;
+    private long shortestLifetimeMs = Long.MAX_VALUE;
+    private long longestLifetimeMs = 0L;
+    private long completedSessions = 0L;
     private final StringBuilder log = new StringBuilder();
 
     private final Runnable pollTask = new Runnable() {
@@ -40,7 +51,12 @@ public class MainActivity extends Activity {
                 UsbDevice d = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                 boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
                 note("USB permission " + (granted ? "GRANTED" : "DENIED"));
-                if (granted && d != null && isMtk(d)) inspectDevice(d);
+                if (granted && d != null && isMtk(d)) {
+                    inspectDevice(d);
+                } else if (!granted) {
+                    permissionDenials++;
+                    updateStats();
+                }
             }
         }
     };
@@ -66,6 +82,12 @@ public class MainActivity extends Activity {
         statusView.setTextSize(15);
         root.addView(statusView);
 
+        statsView = new TextView(this);
+        statsView.setTextColor(0xFFCFD8DC);
+        statsView.setTextSize(13);
+        statsView.setPadding(0, 8, 0, 8);
+        root.addView(statsView);
+
         watchButton = new Button(this);
         watchButton.setText("Включить Auto Watch");
         root.addView(watchButton);
@@ -87,8 +109,8 @@ public class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
 
-        IntentFilter f = new IntentFilter(ACTION_USB_PERMISSION);
-        registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED);
+        IntentFilter filter = new IntentFilter(ACTION_USB_PERMISSION);
+        registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
 
         watchButton.setOnClickListener(v -> toggleWatch());
         scanButton.setOnClickListener(v -> scanDevices());
@@ -97,6 +119,7 @@ public class MainActivity extends Activity {
         note("Diagnostic build. Target: MediaTek VID=0E8D PID=2000.");
         note("Only enumeration, descriptor inspection and interface claim/release.");
         note("No bulk/control payloads, DA upload, memory access, flashing or formatting.");
+        updateStats();
     }
 
     private boolean isMtk(UsbDevice d) {
@@ -119,6 +142,7 @@ public class MainActivity extends Activity {
             handler.postDelayed(pollTask, POLL_MS);
         } else {
             handler.removeCallbacks(pollTask);
+            finishCurrentSession("Auto Watch stopped");
             watchButton.setText("Включить Auto Watch");
             statusView.setText("Auto Watch остановлен");
             note("=== AUTO WATCH STOP ===");
@@ -133,19 +157,21 @@ public class MainActivity extends Activity {
                 if (isMtk(d)) { found = d; break; }
             }
             if (found == null) {
-                if (!currentKey.isEmpty()) note("Preloader detached / no longer enumerated.");
-                currentKey = "";
-                permissionRequestedKey = "";
+                if (!currentKey.isEmpty()) finishCurrentSession("Preloader detached / no longer enumerated");
                 return;
             }
 
             String key = keyOf(found);
             if (!key.equals(currentKey)) {
+                if (!currentKey.isEmpty()) finishCurrentSession("USB device changed");
                 currentKey = key;
                 permissionRequestedKey = "";
+                sessionStartedAt = android.os.SystemClock.elapsedRealtime();
+                detectedSessions++;
                 note("NEW MTK DEVICE: " + found.getDeviceName());
                 note(String.format(Locale.US, "VID=%04X PID=%04X interfaces=%d",
                         found.getVendorId(), found.getProductId(), found.getInterfaceCount()));
+                updateStats();
             }
 
             if (manager.hasPermission(found)) {
@@ -162,6 +188,21 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void finishCurrentSession(String reason) {
+        if (currentKey.isEmpty() || sessionStartedAt == 0L) return;
+        long lifetime = Math.max(0L,
+                android.os.SystemClock.elapsedRealtime() - sessionStartedAt);
+        totalLifetimeMs += lifetime;
+        shortestLifetimeMs = Math.min(shortestLifetimeMs, lifetime);
+        longestLifetimeMs = Math.max(longestLifetimeMs, lifetime);
+        completedSessions++;
+        note(reason + ". Observed Preloader lifetime=" + lifetime + " ms");
+        currentKey = "";
+        permissionRequestedKey = "";
+        sessionStartedAt = 0L;
+        updateStats();
+    }
+
     private void requestPermission(UsbDevice d) {
         note("Requesting Android USB permission...");
         Intent intent = new Intent(ACTION_USB_PERMISSION);
@@ -176,9 +217,12 @@ public class MainActivity extends Activity {
         note("Opening device...");
         UsbDeviceConnection connection = manager.openDevice(d);
         if (connection == null) {
+            openFailures++;
             note("openDevice() FAILED (device may have disappeared during Preloader window).");
+            updateStats();
             return;
         }
+        openedConnections++;
         note("openDevice() OK");
         UsbInterface target = null;
 
@@ -199,6 +243,7 @@ public class MainActivity extends Activity {
         }
 
         if (target == null) {
+            claimFailures++;
             note("Interface id=1 not present; no claim attempted.");
         } else {
             boolean claimed = false;
@@ -206,10 +251,15 @@ public class MainActivity extends Activity {
                 claimed = connection.claimInterface(target, true);
                 note("claimInterface(id=1): " + (claimed ? "SUCCESS" : "FAILED"));
                 if (claimed) {
+                    successfulClaims++;
                     boolean released = connection.releaseInterface(target);
                     note("releaseInterface(id=1): " + (released ? "SUCCESS" : "FAILED"));
+                    if (released) successfulReleases++;
+                } else {
+                    claimFailures++;
                 }
             } catch (Exception e) {
+                claimFailures++;
                 note("Claim/release error: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }
@@ -217,6 +267,24 @@ public class MainActivity extends Activity {
         note("Connection closed. Elapsed=" +
                 (android.os.SystemClock.elapsedRealtime() - started) + " ms");
         statusView.setText("MTK Preloader обнаружен · диагностическая проверка завершена");
+        updateStats();
+    }
+
+    private void updateStats() {
+        long average = completedSessions == 0 ? 0 : totalLifetimeMs / completedSessions;
+        String shortest = shortestLifetimeMs == Long.MAX_VALUE ? "—" : shortestLifetimeMs + " ms";
+        statsView.setText(
+                "Обнаружений: " + detectedSessions +
+                " · Открытий: " + openedConnections +
+                " · Claim OK: " + successfulClaims +
+                " · Release OK: " + successfulReleases + "\n" +
+                "Open fail: " + openFailures +
+                " · Claim fail: " + claimFailures +
+                " · Permission denied: " + permissionDenials + "\n" +
+                "Сессии завершены: " + completedSessions +
+                " · Время Preloader: ср. " + average + " ms" +
+                " / мин. " + shortest +
+                " / макс. " + longestLifetimeMs + " ms");
     }
 
     private void note(String s) {
@@ -230,16 +298,31 @@ public class MainActivity extends Activity {
     }
 
     private void shareLog() {
+        String summary = "\n=== SESSION STATISTICS ===\n" +
+                "Detected: " + detectedSessions + "\n" +
+                "Opened: " + openedConnections + "\n" +
+                "Claim success: " + successfulClaims + "\n" +
+                "Release success: " + successfulReleases + "\n" +
+                "Open failures: " + openFailures + "\n" +
+                "Claim failures: " + claimFailures + "\n" +
+                "Permission denials: " + permissionDenials + "\n" +
+                "Completed sessions: " + completedSessions + "\n" +
+                "Average observed lifetime: " +
+                (completedSessions == 0 ? 0 : totalLifetimeMs / completedSessions) + " ms\n" +
+                "Shortest observed lifetime: " +
+                (shortestLifetimeMs == Long.MAX_VALUE ? "—" : shortestLifetimeMs + " ms") + "\n" +
+                "Longest observed lifetime: " + longestLifetimeMs + " ms\n";
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_SUBJECT, "MTK Preloader diagnostic log");
-        send.putExtra(Intent.EXTRA_TEXT, log.toString());
+        send.putExtra(Intent.EXTRA_TEXT, log.toString() + summary);
         startActivity(Intent.createChooser(send, "Поделиться журналом"));
     }
 
     @Override protected void onDestroy() {
         watching = false;
         handler.removeCallbacks(pollTask);
+        finishCurrentSession("Activity closed");
         try { unregisterReceiver(receiver); } catch (Exception ignored) {}
         super.onDestroy();
     }
